@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SET 100 - ข้อมูลราคาหุ้น</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📈 SET 100 ข้อมูลราคาหุ้น</h1>
+            <p>บริษัทใน SET 100 พร้อมราคาปัจจุบัน</p>
+        </header>
+
+        <div class="controls">
+            <div class="search-box">
+                <input 
+                    type="text" 
+                    id="searchInput" 
+                    placeholder="ค้นหา ticker หรือชื่อบริษัท..."
+                    autocomplete="off"
+                >
+                <button onclick="searchStocks()">🔍 ค้นหา</button>
+            </div>
+            <div class="actions">
+                <button onclick="refreshData()" class="btn-refresh">🔄 รีเฟรช</button>
+                <span id="lastUpdate" class="last-update">อัปเดตเมื่อ: --</span>
+            </div>
+        </div>
+
+        <div id="loading" class="loading">
+            <div class="spinner"></div>
+            <p>กำลังโหลดข้อมูล...</p>
+        </div>
+
+        <div id="error" class="error" style="display: none;"></div>
+
+        <div id="statsContainer" class="stats-container" style="display: none;">
+            <div class="stat-item">
+                <span class="stat-label">จำนวนบริษัท</span>
+                <span id="stockCount" class="stat-value">0</span>
+            </div>
+        </div>
+
+        <table id="stocksTable" class="stocks-table" style="display: none;">
+            <thead>
+                <tr>
+                    <th>ลำดับที่</th>
+                    <th>Ticker</th>
+                    <th>ชื่อบริษัท</th>
+                    <th>ราคาปัจจุบัน (บาท)</th>
+                    <th>วันเวลา</th>
+                </tr>
+            </thead>
+            <tbody id="stocksBody">
+                <!-- จะเพิ่มแถวที่นี่ -->
+            </tbody>
+        </table>
+
+        <div id="noResults" class="no-results" style="display: none;">
+            <p>ไม่พบข้อมูลที่ค้นหา</p>
+        </div>
+    </div>
+
+    <script>
+        let allStocks = [];
+        let isSearching = false;
+
+        // โหลดข้อมูลเมื่อโหลดหน้า
+        document.addEventListener('DOMContentLoaded', function() {
+            loadStocks();
+            setupEventListeners();
+        });
+
+        function setupEventListeners() {
+            // Enter key ในช่องค้นหา
+            document.getElementById('searchInput').addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                    searchStocks();
+                }
+            });
+        }
+
+        function loadStocks() {
+            showLoading(true);
+            showError(false);
+            
+            fetch('/api/stocks')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success && data.data.length > 0) {
+                        allStocks = data.data;
+                        isSearching = false;
+                        displayStocks(allStocks);
+                        updateLastUpdate(data.last_update);
+                        showLoading(false);
+                    } else if (data.is_loading) {
+                        showError(true, 'กำลังดึงข้อมูล กรุณารอสักครู่...');
+                        showLoading(true);
+                        // ลองเรียกใหม่หลังจาก 3 วินาที
+                        setTimeout(loadStocks, 3000);
+                    } else {
+                        showError(true, 'ไม่พบข้อมูล');
+                        showLoading(false);
+                    }
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    showError(true, 'เกิดข้อผิดพลาดในการโหลดข้อมูล: ' + error);
+                    showLoading(false);
+                });
+        }
+
+        function displayStocks(stocks) {
+            const tbody = document.getElementById('stocksBody');
+            const table = document.getElementById('stocksTable');
+            const noResults = document.getElementById('noResults');
+            const statsContainer = document.getElementById('statsContainer');
+
+            tbody.innerHTML = '';
+
+            if (stocks.length === 0) {
+                table.style.display = 'none';
+                statsContainer.style.display = 'none';
+                noResults.style.display = 'block';
+                return;
+            }
+
+            stocks.forEach((stock, index) => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${index + 1}</td>
+                    <td class="ticker">${stock.ticker}</td>
+                    <td>${stock.company_name}</td>
+                    <td class="price">${stock.price.toFixed(2)}</td>
+                    <td class="timestamp">${stock.timestamp}</td>
+                `;
+                tbody.appendChild(row);
+            });
+
+            // อัปเดตสถิติ
+            document.getElementById('stockCount').textContent = stocks.length;
+            
+            table.style.display = 'table';
+            statsContainer.style.display = 'flex';
+            noResults.style.display = 'none';
+        }
+
+        function searchStocks() {
+            const query = document.getElementById('searchInput').value.trim();
+            
+            if (!query) {
+                isSearching = false;
+                displayStocks(allStocks);
+                return;
+            }
+
+            showLoading(true);
+            
+            fetch(`/api/search?q=${encodeURIComponent(query)}`)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        isSearching = true;
+                        displayStocks(data.data);
+                        showLoading(false);
+                    } else {
+                        showError(true, data.message);
+                        showLoading(false);
+                    }
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    showError(true, 'เกิดข้อผิดพลาดในการค้นหา');
+                    showLoading(false);
+                });
+        }
+
+        function refreshData() {
+            showLoading(true);
+            
+            fetch('/api/refresh', { method: 'POST' })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        // รอสักครู่แล้วโหลดข้อมูลใหม่
+                        setTimeout(() => {
+                            if (!isSearching) {
+                                loadStocks();
+                            } else {
+                                showLoading(false);
+                            }
+                        }, 1000);
+                    } else {
+                        showError(true, data.message);
+                        showLoading(false);
+                    }
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    showError(true, 'เกิดข้อผิดพลาดในการรีเฟรช');
+                    showLoading(false);
+                });
+        }
+
+        function showLoading(show) {
+            document.getElementById('loading').style.display = show ? 'flex' : 'none';
+        }
+
+        function showError(show, message = '') {
+            const errorDiv = document.getElementById('error');
+            if (show) {
+                errorDiv.textContent = message;
+                errorDiv.style.display = 'block';
+            } else {
+                errorDiv.style.display = 'none';
+            }
+        }
+
+        function updateLastUpdate(timestamp) {
+            if (timestamp) {
+                const date = new Date(timestamp * 1000);
+                document.getElementById('lastUpdate').textContent = 
+                    `อัปเดตเมื่อ: ${date.toLocaleString('th-TH')}`;
+            }
+        }
+    </script>
+</body>
+</html>
